@@ -11,3 +11,6 @@ yarn-error.log*
 
 # Local source archive includes private recruitment records; deploy only approved assets.
 /JKKNIURS_All_Committees_Final_Verified_Package_2/
+
+# Local duplicate-registration records (hashed email keys only).
+.registration-cache/

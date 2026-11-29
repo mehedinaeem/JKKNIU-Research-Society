@@ -1,3 +1,5 @@
+import { scheduledEvents } from '../data/scheduledEvents'
+import ScheduledEventDetails from './ScheduledEventDetails'
 import { useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, ArrowUpRight } from 'lucide-react'
@@ -7,6 +9,12 @@ import { Reveal } from '../components/events/ArchiveComponents'
 import '../components/events/events.css'
 
 export default function EventDetails() {
+  const { slug } = useParams()
+  const scheduled = scheduledEvents.find(item => item.slug === slug)
+  return scheduled ? <ScheduledEventDetails event={scheduled} /> : <ArchiveEventDetails />
+}
+
+function ArchiveEventDetails() {
   const { slug } = useParams()
   const index = events.findIndex(event => event.slug === slug)
   const event = events[index]

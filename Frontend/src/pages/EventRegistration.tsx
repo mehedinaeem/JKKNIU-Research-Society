@@ -1,3 +1,5 @@
+import { scheduledEvents } from '../data/scheduledEvents'
+import ScheduledEventDetails from './ScheduledEventDetails'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -67,6 +69,9 @@ const EventRegistration = () => {
   const { slug } = useParams<{ slug: string }>()
   const event = events.find((item) => item.slug === slug)
   const { count, isLoading, error } = useRegistrationCount(event?.registrationCountUrl || '')
+
+  const scheduled = scheduledEvents.find(item => item.slug === slug)
+  if (scheduled) return <ScheduledEventDetails event={scheduled} />
 
   if (!event) {
     return (

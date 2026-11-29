@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
+import ScheduledEvents from '../components/events/ScheduledEvents'
 import HeroSection from '../components/HeroSection'
 import CurrentExecutiveCommittee from '../components/team/CurrentExecutiveCommittee'
 
@@ -31,6 +32,7 @@ const Home = () => {
     <div>
       {/* Video Hero Section */}
       <HeroSection />
+      <ScheduledEvents featured />
 
       {/* Hero Section */}
       <section id="intro" data-navbar-theme="light" className="bg-gradient-to-br from-primary-50 to-secondary-50">
