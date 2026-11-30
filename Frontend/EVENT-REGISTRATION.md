@@ -1,55 +1,72 @@
-# Event registration
+# Bioinformatics Research registration
 
-## Existing mechanism and the Bioinformatics fix
+## What differed from the working event
 
-The previous `/events/basics-of-research-2026/register` implementation is in `src/pages/EventRegistration.tsx`. It submits a `FormData` payload directly to Google's `formResponse` URL with `fetch(..., { mode: 'no-cors' })`. Its configuration and date formatters are in `src/data/eventRegistration.ts`. This existing event and its environment variables are unchanged.
+The previous `/events/basics-of-research-2026/register` route uses `src/pages/EventRegistration.tsx` and `src/data/eventRegistration.ts`. Its handler builds a `FormData` payload and calls Google's `formResponse` endpoint directly:
 
-Bioinformatics now reuses the same **direct Google form submission mechanism**, with the existing field mapping, rather than an application API or Apps Script. Its three-step animated interface uses a professional two-column booking layout: a dark event summary with a subtle DNA accent and a focused white form panel. On mobile, a compact event summary stacks above the form. Poster, event cards, modal focus/Escape support and submission behavior remain intact.
-
-The final step submits to a small same-origin handler at `/api/event-registration`. The handler performs the same direct `formResponse` POST as the previous event, using the four entry mappings from the central event registry. Unlike a browser `no-cors` fetch, a server can inspect Google's actual confirmation response. No Apps Script deployment, shared secret or browser navigation is required. A small Netlify Blobs ledger stores only hashed event/email keys, status and timestamps; full responses remain in Google Forms.
-
-The handler requires an HTTP success from the expected Google form URL and the rendered confirmation element containing the exact text in `registrationConfirmationMessage` (`Thank you for your registration.`, confirmed by the supplied screenshot). It rejects form/validation pages, sign-in redirects, messages hidden in script metadata, arbitrary HTTP 200s, network errors and missing confirmation markup. Only that verified response returns `{ok:true, confirmed:true}`. The frontend then shows **Registration Successful!** with an animated checkmark and Done, which closes the modal. It never opens a Google tab.
-
-Client and server validate the four fields and exact listed department/session values. A synchronous client guard and disabled button prevent duplicate clicks. The server checks the deadline, request origin, payload size, a bounded per-instance rate limit and a persistent email reservation. Errors preserve the entered details. A connection can fail after Google saved a response, so there is no automatic retry; contact the organizers if a previous attempt may already have registered. Duplicate emails are now reserved atomically before Google is called. The email is trimmed and lowercased, and an event-specific SHA-256 key identifies the reservation. Confirmed records return `409 ALREADY_REGISTERED`, displaying **Already registered** without another Google POST. Simultaneous requests, new browser sessions, and redeployments use the same persistent Netlify record. A pending or uncertain save is held for organizer review rather than automatically retried; only an explicit rejection releases the reservation.
-
-**Confirmation markup limitation:** Google does not offer a stable public response-submission JSON API for this direct form method. The handler checks the known rendered confirmation element (`vHW8K`, with a legacy class fallback). If Google changes its markup or the organizer changes the confirmation message, it fails closed instead of falsely showing success. Update the parser/configuration after checking the actual response; an HTTP 200 alone is insufficient.
-
-## Localhost and production
-
-`vite.config.ts` registers the same handler for `npm run dev` and `npm run preview`, so localhost does not require a separate backend process. Local duplicate records are stored in git-ignored `.registration-cache/`, separate from production. Netlify executes it as `netlify/functions/event-registration.mjs`. Both root and frontend Netlify configurations include the function directory, event JSON and `/api` redirect before the SPA wildcard. Deploy both frontend assets and the function through the existing Netlify process. A host that serves only static files without this function cannot execute the confirmation check. Production uses `@netlify/blobs` with strong consistency and atomic `onlyIfNew` reservations, automatically authenticated in the Netlify function. Missing storage configuration fails closed before any Google POST. Node 22.12+ is required by the storage client; `.nvmrc`, package engines and both hosting configurations use Node 22.23.1. Do not delete the store or local cache if registrations must stay protected. Preview deployments share the site's store, so do not submit test identities that real registrants will later use.
-
-## Recognize registrations made before this fix
-
-The ledger cannot read private historical Google Forms responses. Export an organizer-verified list of the **existing registered email column**, one email per line with no header, to a private text file outside the repository. Then import it:
-
-```sh
-# Local development ledger:
-node scripts/import-registration-emails.mjs bioinformatics-research-2026 /private/path/emails.txt --local
-
-# Production ledger: set NETLIFY_SITE_ID and NETLIFY_AUTH_TOKEN in your
-# terminal environment first (administrator-only, never VITE_ variables).
-node scripts/import-registration-emails.mjs bioinformatics-research-2026 /private/path/emails.txt
+```js
+await fetch(formAction, { method: 'POST', body: payload, mode: 'no-cors' })
 ```
 
-The import records confirmed hashes only, prints a count, and creates no Google response. It also lets an organizer reconcile an uncertain reservation after checking the original form. Never mark an uncertain record confirmed without that check. Remove a reservation only after verifying that Google did not save it; otherwise a retry may duplicate an existing response. Historical registrations and registrations submitted directly to Google's public form remain outside this website ledger unless imported. Netlify's store is persistent across deploys and uses conditional writes: https://docs.netlify.com/build/data-and-storage/netlify-blobs/ .
+It needs no application API, Vite proxy, Netlify Function, Apps Script or storage service. Its current success flag is set whenever fetch resolves, even though the response is opaque and cannot prove that Google saved it. That previous event source is unchanged.
 
-No `EVENT_REGISTRATION_SCRIPT_URL`, `EVENT_REGISTRATION_SECRET`, API_SECRET or Apps Script setup is used. Previously configured values may be removed. The old `VITE_RESEARCH_EVENT_*` settings belong to Basics of Research and remain untouched. The source for that previous event is unchanged.
+Before this fix, Bioinformatics instead called `/api/event-registration`, which depended on a serverless function, packaged event data and Netlify Blobs. Vite implemented a local version with filesystem records, so localhost could work even when the deployed cloud path failed.
 
+On the supplied production site, a labeled test request to `https://jkkniurs.org/api/event-registration` returned **HTTP 502** with the generic message `Registration could not be confirmed. Your details are kept here; please contact the organizers if this continues.` A read-only GET returned 405, so the route exists: this was not simply a missing SPA rewrite. The generic exception handler conceals the underlying exception. The precise cloud exception cannot be established without the deployed function logs; attributing it specifically to storage or packaging would be speculation.
 
-## Event lifecycle
+A direct live test to the new Google endpoint returned HTTP 200 and its rendered `vHW8K` confirmation element containing **Thank you for your registration.** This confirms the supplied endpoint and four field mappings are accepted. The failing application API was a dependency that the old event did not have.
 
-The existing central configuration remains `src/data/scheduledEvents.json`. Dates, deadline and end time have not been changed. Asia/Dhaka timestamps retain explicit `+06:00` offsets. The configured provisional end/deadline flag remains intact.
+| Area | Basics of Research | Bioinformatics after fix |
+| --- | --- | --- |
+| Payload | `FormData` | `FormData` |
+| Request | Browser `fetch`, POST, `mode: 'no-cors'` | Same |
+| Destination | Previous Google form's `/formResponse` | New Google form's `/formResponse` |
+| Field names | Previous event's `entry.*` names | Four new `entry.*` names below |
+| Application API / proxy | None | None |
+| Apps Script / secrets | None | None |
+| Netlify storage / function | None | None |
+| Completion status | Existing handler assumes success after fetch resolves | “Registration sent”, explicitly unverified |
 
-- Before start: Upcoming, countdown, registration available until its deadline.
-- At start: Event in Progress. Still visible on the homepage and Upcoming Events until end.
-- At the registration deadline: Disable registration and close any open registration dialog.
-- At end: Remove from homepage/Upcoming Events and show in Past Events.
+The neutral Bioinformatics status was selected by the user to preserve the exact direct submission method without falsely claiming saved registration. This is the necessary difference from the old success assumption, not a new submission architecture.
 
-The shared clock updates open pages every second and after returning to a tab. Details and the full official poster remain available afterwards. Future photos/reports can be added through `gallery` and `reportUrl`.
+## Current implementation
 
-Add future event records to the central registry with unique IDs/slugs, timestamps, official form URL, exact four-field mapping/choices and poster paths. The handler derives and validates the Google submission action. Existing shared cards and formatters handle display without duplicating event data. The poster retains its full artwork and desktop/mobile WebP variants.
+`src/utils/googleRegistration.ts` implements the same FormData/no-cors request. `AnimatedRegistration.tsx` calls it using the centralized event configuration. The existing professional three-step interface, colors, layout, controls and transitions are preserved. Only the completion wording/icon is neutral, because an opaque response cannot verify a saved registration.
 
-## Automated verification
+- Endpoint: `https://docs.google.com/forms/d/e/1FAIpQLSfHKyqn_6glDe7JwQc6VC2UA-R1rx9fckUj_0IiuOXZfTsRxA/formResponse`
+- Email: `entry.1968506730`
+- Full Name: `entry.1881417202`
+- Department: `entry.436682164`
+- Academic session: `entry.1120545027`
+
+No explicit Content-Type header is added: the browser generates the multipart boundary for FormData, matching the previous event. No new Google tab or iframe is opened. There is no application API request. The client disables Submit and uses a synchronous in-flight guard to avoid double clicks. Network failures retain the entered information and allow a deliberate retry.
+
+A resolved opaque request shows **Registration sent** and explains that receipt is unverified. It never shows Registration Successful, Already registered or an assertion that Google recorded the response. An HTTP error that is actually readable is treated as failure. The endpoint's confirmation or validation body is inaccessible to normal page JavaScript under `no-cors`.
+
+## Removed dependencies
+
+- Bioinformatics `/api/event-registration` handler and both Netlify function routing blocks.
+- Vite local/preview submission middleware.
+- `@netlify/blobs` dependency and its transitive dependencies.
+- Registration ledger adapter, ledger import script and backend/storage tests.
+- Unused Google confirmation-message configuration and backend-only package engine constraint.
+
+Apps Script source and custom secret environment variables were already removed and remain unnecessary. The previous event's `VITE_RESEARCH_EVENT_*` settings are retained because Basics of Research uses them. Existing private `.registration-cache/` records remain ignored and untouched; this direct method does not consult them. The website no longer enforces email uniqueness across browsers. Such enforcement requires Google-side restrictions or an authorized shared response store, which would depart from the requested exact old mechanism.
+
+## Deployment
+
+Run `npm ci` and `npm run build`, then deploy the generated site through the existing Netlify process. No function deployment, Apps Script URL, shared secret, database or new environment variable is needed. Plain `npm run dev` works on localhost; `npm run preview` serves the same built frontend behavior. The production fix becomes active only after the updated frontend is deployed.
+
+The user's browser must be able to reach Google, the form must accept responses, and external CSP/privacy/network rules must allow the Google request. A failed or opaque request is not proof of registration. Changes to a private linked Sheet are not independently visible to the frontend.
+
+## Verification completed
+
+- Read and compared previous and new handlers, mappings, success logic, API/proxy paths and both Netlify configurations.
+- Direct real Google Form submission test: `website-registration-check-20261130-01@example.com`, named `Website registration integration test (30 Nov 2026)`, CSE, session 2025-26. Google returned its actual confirmation. This creates one labeled test response that the organizer may remove later.
+- Production API diagnostic test: `website-production-check-20261130-01@example.com`, named `Website production registration test (30 Nov 2026)`. The old production API returned HTTP 502; whether it saved anything before failing is unknown. Check the response list before retrying that email.
+- Google Form collection was verified by its real response confirmation, not by HTTP 200 alone. The private Responses tab and linked Google Sheet require organizer access and were not independently inspected.
+
+Automated checks:
 
 ```sh
 npm run build
@@ -59,7 +76,7 @@ npm run test:events
 npm run check:events
 ```
 
-Registration tests mock Google's responses and check the four field mappings, rendered confirmation recognition, rejection of metadata/validation/sign-in/error pages, validation/origin/rate/deadline controls, same-email case variants, concurrent submissions and persistent local records. Lifecycle tests cover before/start/deadline/end. Archive checks validate historic records and assets.
+`test:registration` checks the exact endpoint/mappings, FormData body, no-cors mode, absence of a manually supplied Content-Type, opaque/unverified handling and network/readable-HTTP errors. It creates no real Google responses.
 
 Browser suite (Node 22+, Chrome):
 
@@ -68,28 +85,8 @@ google-chrome --headless --no-sandbox --disable-gpu --remote-debugging-port=9222
 EVENT_TEST_BASE_URL=http://127.0.0.1:5173 npm run test:events:browser
 ```
 
-Use the actual dev or preview port. The browser suite intercepts the local API, creates no real registrations, and checks failure, unconfirmed responses, preserved data, retry, duplicate clicks, verified in-modal success, Already registered, Done/focus/Escape, mobile layout, poster zoom and live lifecycle transitions. Review screenshots are written under `/tmp`.
+Use the actual dev or preview port. The suite stubs fetch inside its test browser and verifies three-step validation, direct Google payloads, duplicate-click guard, failure/value retention/retry, unverified completion without fake success, Done/Escape/focus, desktop/mobile layouts, homepage details link, poster zoom and live event lifecycle. It does not submit real registrations.
 
-## Verify real Google Forms and linked Sheet storage
+## Event lifecycle
 
-1. Before the configured deadline, open the event on localhost or the deployed website and enter organizer-controlled test details. Use valid listed department/session options.
-2. Click Submit once. Confirm that Registration Successful appears inside the website modal without a new tab. Errors must never show success.
-3. In the original Google Form's Responses tab, find the exact test email and other three answers.
-4. Open the linked response Sheet and confirm the corresponding row. If a Sheet has not been linked, use Responses → Link to Sheets in the form editor. No script should append a second copy manually.
-5. Repeat from the other environment with a different test email to distinguish localhost and production checks. Do not repeatedly submit the same test data unnecessarily.
-
-No real response was submitted during automated verification. Network access to Google, its acceptance settings and linked-Sheet configuration remain external to this frontend.
-
-## Files for in-place confirmation
-
-- `src/components/events/AnimatedRegistration.tsx`: same-site submission, verified-success animation and Done.
-- `netlify/functions/event-registration.mjs`: direct Google POST and actual confirmation check.
-- `src/data/scheduledEvents.json`, `src/data/scheduledEvents.ts`: exact Google confirmation message.
-- `vite.config.ts`, both Netlify configurations: same handler for localhost, preview and production.
-- `src/components/events/scheduled-events.css`: professional success screen.
-- `scripts/test-google-form.mjs`, `scripts/test-events-browser.mjs`: server and interface tests.
-- `EVENT-REGISTRATION.md`: current behavior and verification instructions.
-
-The earlier Apps Script integration remains removed. No real response was added in automated tests; verify Google Forms and linked Sheet persistence with one organizer-controlled registration after deployment.
-
-Duplicate-protection files: `server/registration-records.mjs`, `netlify/functions/event-registration.mjs`, `AnimatedRegistration.tsx`, `scheduled-events.css`, `vite.config.ts`, `package.json`/lockfile, both Netlify configurations, `.nvmrc`, `.gitignore`, registration/browser tests and `scripts/import-registration-emails.mjs`.
+Dates, event details and posters in `src/data/scheduledEvents.json` are unchanged. Timestamps use explicit `+06:00` offsets and Asia/Dhaka display. Homepage and Upcoming Events visibility continue until the configured end. Past Events receives the event after end, and registration becomes unavailable at its deadline. The shared clock updates open tabs automatically.

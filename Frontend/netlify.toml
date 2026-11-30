@@ -11,15 +11,6 @@
   NODE_VERSION = "22.23.1"
   NODE_ENV = "production"
 
-[functions]
-  directory = "netlify/functions"
-  included_files = ["src/data/scheduledEvents.json"]
-
-[[redirects]]
-  from = "/api/event-registration"
-  to = "/.netlify/functions/event-registration"
-  status = 200
-
 # Redirect all routes to index.html for SPA routing
 [[redirects]]
   from = "/*"

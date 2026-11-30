@@ -42,40 +42,38 @@ await fill('se-session', '2025-26')
 await run('document.querySelector("dialog form").requestSubmit()'); await pause(100)
 assert.equal(await run('document.querySelector(".se-final-submit button").textContent.trim()'), 'Submit')
 assert.doesNotMatch(await run('document.querySelector("dialog").innerText'), /Google Form/i)
-assert.equal(await run('document.querySelector(".se-final-submit").target'), '')
-let apiResult = { status: 502, body: { error: 'Registration could not be confirmed. Please try again.' } }
-let submitted, submissionCount = 0
-ws.addEventListener('message', async event => {
- const data = JSON.parse(event.data)
- if (data.method !== 'Fetch.requestPaused') return
- submissionCount++
- submitted = JSON.parse(data.params.request.postData)
- await pause(300)
- await send('Fetch.fulfillRequest', { requestId: data.params.requestId, responseCode: apiResult.status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from(JSON.stringify(apiResult.body)).toString('base64') })
-})
-await send('Fetch.enable', { patterns: [{ urlPattern: '*api/event-registration*' }] })
+// Replace fetch only in this test browser: never create a real registration.
+await run(`window.__registrationCalls = 0; window.__registrationFailure = true;
+ window.fetch = async (url, options) => {
+  window.__registrationCalls++;
+  window.__registrationUrl = url;
+  window.__registrationMode = options.mode;
+  window.__registrationValues = Object.fromEntries(options.body);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  if(window.__registrationFailure) throw new Error('Submission failed. Please try again.');
+  return {type:'opaque', status:0, ok:false};
+ }`)
 await run('document.querySelector(".se-final-submit").requestSubmit(); document.querySelector(".se-final-submit").requestSubmit()'); await pause(150)
 assert.equal(await run('!!document.querySelector(".se-launching")'), true)
 await pause(500)
-assert.equal(submissionCount, 1)
-assert.match(await text(), /Registration could not be confirmed/)
+assert.equal(await run('window.__registrationCalls'), 1)
+assert.match(await text(), /Submission failed/)
 assert.doesNotMatch(await text(), /Registration Successful/)
 assert.match(await run('document.querySelector(".se-review").innerText'), /Test Researcher/)
-assert.equal(submitted.fullName, 'Test Researcher')
-assert.equal(submitted.email, 'researcher@example.com')
-assert.equal(submitted.department, 'Computer Science and Engineering')
-assert.equal(submitted.session, '2025-26')
-apiResult = { status: 200, body: { ok: true } }
-await run('document.querySelector(".se-final-submit").requestSubmit()'); await pause(600)
-assert.doesNotMatch(await text(), /Registration Successful/)
-apiResult = { status: 200, body: { ok: true, confirmed: true } }
-await run('document.querySelector(".se-final-submit").requestSubmit()'); await pause(600)
-assert.match(await text(), /Registration Successful!/)
-assert.equal(await run('!!document.querySelector(".se-final-submit")'), false)
+assert.equal(await run('window.__registrationUrl'), 'https://docs.google.com/forms/d/e/1FAIpQLSfHKyqn_6glDe7JwQc6VC2UA-R1rx9fckUj_0IiuOXZfTsRxA/formResponse')
+assert.equal(await run('window.__registrationMode'), 'no-cors')
+const submitted = await run('window.__registrationValues')
+assert.equal(submitted['entry.1881417202'], 'Test Researcher')
+assert.equal(submitted['entry.1968506730'], 'researcher@example.com')
+assert.equal(submitted['entry.436682164'], 'Computer Science and Engineering')
+assert.equal(submitted['entry.1120545027'], '2025-26')
+await run('window.__registrationFailure = false; document.querySelector(".se-final-submit").requestSubmit()'); await pause(600)
+assert.match(await text(), /Registration sent/)
+assert.match(await text(), /cannot verify that your registration was saved/)
+assert.doesNotMatch(await text(), /Registration Successful|Already registered/)
+assert.equal(await run('window.__registrationCalls'), 2)
 const successShot = await send('Page.captureScreenshot', { format: 'png' })
-await writeFile('/tmp/jkkniu-registration-success.png', Buffer.from(successShot.data, 'base64'))
-await send('Fetch.disable')
-assert.equal(submissionCount, 3)
+await writeFile('/tmp/jkkniu-registration-sent.png', Buffer.from(successShot.data, 'base64'))
 await run('[...document.querySelectorAll("dialog button")].find(b => b.textContent === "Done").click()'); await pause(100)
 assert.equal(await run('!!document.querySelector("dialog[open]")'), false)
 assert.equal(await run('document.activeElement.textContent'), 'Register Now')
@@ -84,21 +82,6 @@ await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Es
 await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
 await pause(350)
 assert.equal(await run('!!document.querySelector("dialog[open]")'), false)
-// Repeat the completed form with a server-reported duplicate email.
-await run('[...document.querySelectorAll("button")].find(b => b.textContent === "Register Now").click()'); await pause(150)
-await fill('se-full-name', 'Test Researcher'); await fill('se-email', 'researcher@example.com')
-await run('document.querySelector("dialog form").requestSubmit()'); await pause(100)
-await fill('se-department', 'Computer Science and Engineering'); await fill('se-session', '2025-26')
-await run('document.querySelector("dialog form").requestSubmit()'); await pause(100)
-apiResult = { status: 409, body: { code: 'ALREADY_REGISTERED', error: 'This email is already registered.' } }
-await send('Fetch.enable', { patterns: [{ urlPattern: '*api/event-registration*' }] })
-await run('document.querySelector(".se-final-submit").requestSubmit()'); await pause(600)
-assert.match(await text(), /Already registered/)
-assert.match(await text(), /No additional registration was created/)
-assert.doesNotMatch(await text(), /Registration Successful/)
-await send('Fetch.disable')
-await run('[...document.querySelectorAll("dialog button")].find(b => b.textContent === "Done").click()'); await pause(100)
-apiResult = { status: 200, body: { ok: true, confirmed: true } }
 await navigate('/events/upcoming')
 assert.match(await text(), /Bioinformatics Research/)
 await run(`window.__eventNow = Date.parse('2026-12-03T13:30:00+06:00')`); await pause(1100)
@@ -131,12 +114,9 @@ for (const width of [390, 768, 1440]) {
   await fill('se-department', 'Computer Science and Engineering'); await fill('se-session', '2025-26')
   await run('document.querySelector("dialog form").requestSubmit()'); await pause(100)
   assert.equal(await run('document.querySelector("dialog").scrollWidth <= document.querySelector("dialog").clientWidth'), true)
-  await send('Fetch.enable', { patterns: [{ urlPattern: '*api/event-registration*' }] })
-  await run('document.querySelector(".se-final-submit").requestSubmit()'); await pause(600)
-  assert.match(await text(), /Registration Successful!/)
-  const mobileSuccess = await send('Page.captureScreenshot', { format: 'png' })
-  await writeFile('/tmp/jkkniu-registration-success-mobile.png', Buffer.from(mobileSuccess.data, 'base64'))
-  await send('Fetch.disable')
+  await run('window.fetch = async () => ({type:"opaque",status:0,ok:false}); document.querySelector(".se-final-submit").requestSubmit()'); await pause(300)
+  assert.match(await text(), /Registration sent/)
+  assert.doesNotMatch(await text(), /Registration Successful/)
   await run('[...document.querySelectorAll("dialog button")].find(b => b.textContent === "Done").click()'); await pause(100)
   await run('[...document.querySelectorAll("button")].find(b => b.textContent === "Register Now").click()'); await pause(100)
   await run('window.__eventNow = Date.parse("2026-12-03T13:30:00+06:00")'); await pause(1100)
@@ -161,5 +141,5 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, de
 await pause(1000)
 const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
 await writeFile('/tmp/jkkniu-event-desktop.png', Buffer.from(shot.data, 'base64'))
-console.log('Browser checks passed: homepage, upcoming/past routes, live start/end transitions, animated registration validation, confirmed in-modal success, failed/unconfirmed responses, field values, duplicate clicks and Done, Escape/focus/scroll restoration, details metadata, poster zoom and 390/768/1440px overflow checks.')
+console.log('Browser checks passed: homepage, upcoming/past routes, live start/end transitions, animated registration validation, direct Google FormData/no-cors POST, network failure/retry, honest unverified status, field mappings, duplicate-click guard and Done, Escape/focus/scroll restoration, details metadata, poster zoom and 390/768/1440px overflow checks.')
 ws.close()

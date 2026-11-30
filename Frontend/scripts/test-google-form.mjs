@@ -1,63 +1,35 @@
 import assert from 'node:assert/strict'
-import { createRegistrationHandler, hasGoogleConfirmation } from '../netlify/functions/event-registration.mjs'
-const confirmation = '<html><head><title>Bioinformatics Research</title></head><body><div class="vHW8K">Thank you for your registration.</div><a>Submit another response</a></body></html>'
-assert.equal(hasGoogleConfirmation(confirmation, 'Thank you for your registration.'), true)
-for (const html of ['<form>Thank you for your registration.</form>', '<script>"<div class=\"vHW8K\">Thank you for your registration.</div>"</script>', '<div>Thank you for your registration.</div>', '<div class="vHW8K">Sign in required</div>']) assert.equal(hasGoogleConfirmation(html, 'Thank you for your registration.'), false)
-const saved = new Map()
-const records = { claim: async key => { if (saved.has(key)) return false; saved.set(key, { status: 'pending' }); return true }, get: async key => saved.get(key), set: async (key, value) => saved.set(key, value), release: async key => saved.delete(key) }
-const handler = createRegistrationHandler({ getRecords: async () => records })
-const originalFetch = globalThis.fetch, originalNow = Date.now
-let client = 0
-const input = { eventId: 'bioinformatics-research-2026', fullName: 'Test Researcher', email: 'test@example.com', department: 'Computer Science and Engineering', session: '2025-26' }
-const request = (body = input, headers = {}) => ({ httpMethod: 'POST', body: JSON.stringify(body), headers: { host: 'localhost:5174', origin: 'http://localhost:5174', 'x-nf-client-connection-ip': `test-${client++}`, ...headers } })
-const googleReply = (html = confirmation, status = 200, url = 'https://docs.google.com/forms/d/e/1FAIpQLSfHKyqn_6glDe7JwQc6VC2UA-R1rx9fckUj_0IiuOXZfTsRxA/formResponse?hl=en') => { const response = new Response(html, { status }); Object.defineProperty(response, 'url', { value: url }); return response }
+import ts from 'typescript'
+import { readFile } from 'node:fs/promises'
+const source = await readFile(new URL('../src/utils/googleRegistration.ts', import.meta.url), 'utf8')
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022 } }).outputText
+const { submitGoogleRegistration } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const [event] = JSON.parse(await readFile(new URL('../src/data/scheduledEvents.json', import.meta.url), 'utf8'))
+const originalFetch = globalThis.fetch
+const values = { email: 'test@example.com', fullName: 'Test Researcher', department: 'Computer Science and Engineering', session: '2025-26' }
 try {
-  Date.now = () => Date.parse('2026-12-01T12:00:00+06:00')
-  assert.equal((await handler({ httpMethod: 'GET' })).statusCode, 405)
-  assert.equal((await handler(request(null))).statusCode, 400)
-  assert.equal((await handler(request(input, { origin: 'https://other.example' }))).statusCode, 403)
-  for (const change of [{ email: 'invalid' }, { fullName: ' ' }, { department: 'wrong' }, { session: 'wrong' }]) assert.equal((await handler(request({ ...input, ...change }))).statusCode, 400)
+  let calls = 0
   globalThis.fetch = async (url, options) => {
-    assert.match(url, /\/formResponse\?hl=en$/)
+    calls++
+    assert.equal(url, 'https://docs.google.com/forms/d/e/1FAIpQLSfHKyqn_6glDe7JwQc6VC2UA-R1rx9fckUj_0IiuOXZfTsRxA/formResponse')
     assert.equal(options.method, 'POST')
-    const fields = new URLSearchParams(options.body)
-    assert.equal(fields.get('entry.1968506730'), input.email)
-    assert.equal(fields.get('entry.1881417202'), input.fullName)
-    assert.equal(fields.get('entry.436682164'), input.department)
-    assert.equal(fields.get('entry.1120545027'), input.session)
-    return googleReply()
+    assert.equal(options.mode, 'no-cors')
+    assert.equal(options.headers, undefined)
+    assert.ok(options.body instanceof FormData)
+    assert.equal(options.body.get('entry.1968506730'), values.email)
+    assert.equal(options.body.get('entry.1881417202'), values.fullName)
+    assert.equal(options.body.get('entry.436682164'), values.department)
+    assert.equal(options.body.get('entry.1120545027'), values.session)
+    return { type: 'opaque', get ok() { throw new Error('Must not infer success from opaque response') } }
   }
-  const success = await handler(request())
-  assert.equal(success.statusCode, 200)
-  assert.deepEqual(JSON.parse(success.body), { ok: true, confirmed: true })
-  let posts = 0
-  globalThis.fetch = async () => { posts++; return googleReply() }
-  const duplicate = await handler(request({ ...input, email: ' TEST@EXAMPLE.COM ' }))
-  assert.equal(duplicate.statusCode, 409)
-  assert.equal(JSON.parse(duplicate.body).code, 'ALREADY_REGISTERED')
-  assert.equal(posts, 0)
-  const concurrentInput = { ...input, email: 'concurrent@example.com' }
-  const concurrent = await Promise.all([handler(request(concurrentInput)), handler(request(concurrentInput))])
-  assert.deepEqual(concurrent.map(r => r.statusCode).sort(), [200, 409])
-  assert.equal(posts, 1)
-  for (const response of [googleReply('<form>Invalid answer</form>'), googleReply(confirmation, 500), googleReply(confirmation, 200, 'https://accounts.google.com/login')]) {
-    globalThis.fetch = async () => response
-    assert.equal((await handler(request({ ...input, email: `failure-${client}@example.com` }))).statusCode, 502)
-  }
-  globalThis.fetch = async () => { throw new Error('network error') }
-  assert.equal((await handler(request({ ...input, email: `failure-${client}@example.com` }))).statusCode, 502)
-  globalThis.fetch = async () => googleReply()
-  for (let i = 0; i < 10; i++) assert.equal((await handler(request({ ...input, email: `rate-${i}@example.com` }, { 'x-nf-client-connection-ip': 'rate-test' }))).statusCode, 200)
-  assert.equal((await handler(request(input, { 'x-nf-client-connection-ip': 'rate-test' }))).statusCode, 429)
-  globalThis.fetch = async () => { throw new Error('request lost') }
-  assert.equal((await handler(request({ ...input, email: 'uncertain@example.com' }))).statusCode, 502)
-  globalThis.fetch = async () => { throw new Error('must never resend') }
-  const uncertain = await handler(request({ ...input, email: 'uncertain@example.com' }))
-  assert.equal(uncertain.statusCode, 409)
-  assert.equal(JSON.parse(uncertain.body).code, 'REGISTRATION_PENDING')
-  const storageFailure = createRegistrationHandler({ getRecords: async () => { throw new Error('unavailable') } })
-  assert.equal((await storageFailure(request())).statusCode, 503)
-  Date.now = () => Date.parse('2026-12-03T13:30:00+06:00')
-  assert.equal((await handler(request())).statusCode, 409)
-  console.log('Direct Google POST tests passed: all fields, actual confirmation markup, script-metadata rejection, validation, origin/rate/deadline checks and unconfirmed/error responses.')
-} finally { globalThis.fetch = originalFetch; Date.now = originalNow }
+  assert.equal(await submitGoogleRegistration(event.registrationUrl, event.registrationFields, values), 'sent-unverified')
+  assert.equal(calls, 1)
+  await assert.rejects(submitGoogleRegistration('https://example.com/form', event.registrationFields, values))
+  globalThis.fetch = async () => { throw new Error('Network failed') }
+  await assert.rejects(submitGoogleRegistration(event.registrationUrl, event.registrationFields, values), /Network failed/)
+  globalThis.fetch = async () => ({ type: 'basic', ok: false })
+  await assert.rejects(submitGoogleRegistration(event.registrationUrl, event.registrationFields, values), /Submission failed/)
+  globalThis.fetch = async () => ({ type: 'basic', ok: true })
+  assert.equal(await submitGoogleRegistration(event.registrationUrl, event.registrationFields, values), 'sent-unverified')
+  console.log('Direct submission tests passed: exact previous-event FormData/no-cors mechanism, endpoint, four mappings, honest opaque status and network/HTTP failures.')
+} finally { globalThis.fetch = originalFetch }

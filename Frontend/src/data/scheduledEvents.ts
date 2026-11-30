@@ -20,7 +20,6 @@ export interface ScheduledEvent {
   scheduleProvisional?: boolean
   registrationUrl: string
   registrationEmbedUrl: string
-  registrationConfirmationMessage?: string
   posterMobile?: string
   posterWidth?: number
   posterHeight?: number

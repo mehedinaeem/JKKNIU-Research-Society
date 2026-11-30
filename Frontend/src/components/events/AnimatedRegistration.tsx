@@ -1,16 +1,16 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, CalendarDays, Check, Info, Clock, Dna, ExternalLink, Loader2, MapPin } from 'lucide-react'
 import { formatEventDate, formatEventTimeRange } from '../../data/eventRegistration'
+import { submitGoogleRegistration } from '../../utils/googleRegistration'
 import { ScheduledEvent } from '../../data/scheduledEvents'
 
 export default function AnimatedRegistration({ event, onDone }: { event: ScheduledEvent; onDone: () => void }) {
   const [launching, setLaunching] = useState(false)
-  const [alreadyRegistered, setAlreadyRegistered] = useState(false)
-  const [registered, setRegistered] = useState(false)
+  const [submissionSent, setSubmissionSent] = useState(false)
   const successTitle = useRef<HTMLHeadingElement>(null)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => { request.current?.abort(); request.current = null }, [])
-  useEffect(() => { if (registered || alreadyRegistered) successTitle.current?.focus() }, [registered, alreadyRegistered])
+  useEffect(() => { if (submissionSent) successTitle.current?.focus() }, [submissionSent])
   const [error, setError] = useState('')
   const submitting = useRef(false)
   const [step, setStep] = useState(0)
@@ -37,22 +37,17 @@ export default function AnimatedRegistration({ event, onDone }: { event: Schedul
     request.current = controller
     const timeout = window.setTimeout(() => controller.abort(), 25000)
     try {
-      const response = await fetch('/api/event-registration', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: event.id, ...values }), signal: controller.signal })
-      const result = await response.json().catch(() => { throw new Error('The registration service could not be reached. Please try again.') })
-      if (response.status === 409 && result?.code === 'ALREADY_REGISTERED') {
-        if (request.current === controller) setAlreadyRegistered(true)
-        return
-      }
-      if (!response.ok || result?.ok !== true || result?.confirmed !== true) throw new Error(typeof result?.error === 'string' ? result.error : 'Registration could not be confirmed. Please try again.')
-      if (request.current === controller) setRegistered(true)
+      if (!event.registrationFields) throw new Error('Registration details are unavailable.')
+      await submitGoogleRegistration(event.registrationUrl, event.registrationFields, values, controller.signal)
+      if (request.current === controller) setSubmissionSent(true)
     } catch (cause) {
-      if (request.current === controller) setError(cause instanceof Error && cause.name !== 'AbortError' ? cause.message : 'Registration could not be confirmed. Your details are kept here.')
+      if (request.current === controller) setError(cause instanceof Error && cause.name !== 'AbortError' ? cause.message : 'Submission could not be sent. Your details are kept here.')
     } finally {
       window.clearTimeout(timeout)
       if (request.current === controller) { request.current = null; submitting.current = false; setLaunching(false) }
     }
   }
-  if (registered || alreadyRegistered) return <div className="se-booking-success"><span className={`se-booking-success-icon ${alreadyRegistered ? 'se-already-registered' : ''}`} aria-hidden="true">{alreadyRegistered ? <Info size={42} /> : <Check size={42} />}</span><h3 ref={successTitle} tabIndex={-1}>{alreadyRegistered ? 'Already registered' : 'Registration Successful!'}</h3><p>{alreadyRegistered ? 'This email is already registered for this event. No additional registration was created.' : `Thank you for registering for ${event.title}. We look forward to seeing you at the session.`}</p><button className="btn-primary" type="button" onClick={onDone}>Done</button></div>
+  if (submissionSent) return <div className="se-booking-success"><span className="se-booking-success-icon se-already-registered" aria-hidden="true"><Info size={42} /></span><h3 ref={successTitle} tabIndex={-1}>Registration sent</h3><p>Your details were sent for {event.title}. This browser cannot verify that your registration was saved. Please contact the organizers if you need confirmation.</p><button className="btn-primary" type="button" onClick={onDone}>Done</button></div>
   if (!event.registrationFields) return <p>Register using the <a className="se-fallback" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">official form <ExternalLink size={16} /></a>.</p>
   const labels = ['Your details', 'Academic details', 'Review & confirm']
   const descriptions = ['Start with your name and contact information.', 'Tell us about your department and academic session.', 'Check your information before completing registration.']
@@ -81,7 +76,7 @@ export default function AnimatedRegistration({ event, onDone }: { event: Schedul
         </form> : <><dl className="se-review">{[['Full name', values.fullName], ['Email', values.email], ['Department', values.department], ['Academic session', values.session]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl><div className="se-form-actions"><button className="btn-secondary" disabled={launching} onClick={() => move(0)}><ArrowLeft size={16} /> Edit details</button><form className="se-final-submit" onSubmit={register}><button type="submit" disabled={launching} className="btn-primary se-submit-launch"><span>{launching ? 'Submitting…' : 'Submit'}</span>{launching ? <Loader2 size={18} className="se-submit-spinner" /> : <ArrowRight size={18} />}</button></form></div></>}
       </div>
       {error && <p className="se-registration-error" role="alert">{error}</p>}
-      <p className="se-booking-footer" role="status">{launching ? 'Confirming your registration…' : 'All fields are required. You can review your details before submitting.'}</p>
+      <p className="se-booking-footer" role="status">{launching ? 'Sending your registration…' : 'All fields are required. You can review your details before submitting.'}</p>
     </div>
   </div>
 }
