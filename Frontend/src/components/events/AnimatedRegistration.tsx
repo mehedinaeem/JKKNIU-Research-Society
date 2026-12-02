@@ -47,7 +47,7 @@ export default function AnimatedRegistration({ event, onDone }: { event: Schedul
       if (request.current === controller) { request.current = null; submitting.current = false; setLaunching(false) }
     }
   }
-  if (submissionSent) return <div className="se-booking-success"><span className="se-booking-success-icon se-already-registered" aria-hidden="true"><Info size={42} /></span><h3 ref={successTitle} tabIndex={-1}>Registration sent!</h3><p>Congratulations on taking the next step in your research journey! Your details have been sent for {event.title}.</p><p>Registration receipt is not yet verified.</p><button className="btn-primary" type="button" onClick={onDone}>Done</button></div>
+  if (submissionSent) return <div className="se-booking-success"><span className="se-booking-success-icon se-already-registered" aria-hidden="true"><Info size={42} /></span><h3 ref={successTitle} tabIndex={-1}>registration Done.</h3><p>Congratulations on taking the next step in your research journey!</p><button className="btn-primary" type="button" onClick={onDone}>Done</button></div>
   if (!event.registrationFields) return <p>Register using the <a className="se-fallback" href={event.registrationUrl} target="_blank" rel="noopener noreferrer">official form <ExternalLink size={16} /></a>.</p>
   const labels = ['Your details', 'Academic details', 'Review & confirm']
   const descriptions = ['Start with your name and contact information.', 'Tell us about your department and academic session.', 'Check your information before completing registration.']
